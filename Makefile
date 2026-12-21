@@ -1,0 +1,26 @@
+PY := backend/.venv/bin/python
+
+.PHONY: venv up down migrate generate seed test
+
+venv:
+	python3.12 -m venv backend/.venv
+	$(PY) -m pip install -q -U pip
+	$(PY) -m pip install -q -e "backend[dev]"
+
+up:
+	docker compose up -d db
+
+down:
+	docker compose down
+
+migrate:
+	cd backend && .venv/bin/python -m app.migrate
+
+generate:
+	cd backend && .venv/bin/python -m app.synth generate --out ../data/raw
+
+seed:
+	cd backend && .venv/bin/python -m app.seed
+
+test:
+	cd backend && .venv/bin/python -m pytest -q
