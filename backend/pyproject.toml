@@ -24,7 +24,7 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.5"]
 
 [tool.setuptools]
-packages = ["app", "app.synth", "app.vendors", "app.forecasting"]
+packages = ["app", "app.synth", "app.vendors", "app.forecasting", "app.detectors", "app.api"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,7 +1,7 @@
 # TokenLedger
 
 FinOps and spend intelligence for multi-vendor AI coding spend (Copilot, Cursor, Claude Code).
-Full architecture write-up lands with Milestone 5; this is the quickstart (Milestones 1-3).
+Full architecture write-up lands with Milestone 5; this is the quickstart (Milestones 1-4).
 
 ## Invariants
 1. Money is `NUMERIC(14,6)` in Postgres and `Decimal` in Python. Never floats. Money columns end in `_usd`.
@@ -22,7 +22,8 @@ docker compose up -d --build mock-vendors   # vendor chaos mock on :9000 (MOCK_C
 make ingest      # sync all vendors through the mock; prints pages / 429s / retries / committed range
 make forecast    # 12-month forecast (org, vendors, teams) -> `forecasts`
 make backtest    # walk-forward backtest -> `forecast_backtest_runs`
-docker compose up --build api   # API on :8000, GET /healthz
+make alerts      # run the four detectors -> `alerts` (idempotent)
+docker compose up -d --build api   # API on :8000, docs at /docs
 ```
 
 ## Ingestion (Milestone 2)
@@ -74,6 +75,38 @@ about 24-31%; the Nov Cursor pool exhaustion costs Cursor about 7-8%), and Mobil
 56 days (+13%) because its new hires ramp up and a linear trend overshoots. Coverage is slightly below
 the nominal 80% at the org level. A level-anchored trend variant and shorter fit windows were tried
 and rejected: they were worse in backtests.
+
+## Detectors, guidance and API (Milestone 4)
+**Detectors** (`app/detectors/`, `make alerts`) read only `daily_spend_facts` and write `alerts` idempotently
+(keyed by `dedupe_key`; a human `ACKNOWLEDGED` is never overwritten; alerts that stop firing auto-resolve and
+reopen if they return):
+
+| detector | fires when | on the synthetic data |
+|---|---|---|
+| `SPEND_SPIKE` | an engineer's daily variable spend exceeds their own 28-active-day median + max(5 robust sigma, 2x, $25) | the runaway Opus engineer, Dec 1-7, ~$3.9k; no false positives |
+| `BUDGET_RISK` | MTD, or MTD + 14-day run-rate x days left, reaches 90% / 100% of a vendor-contract or team budget | Claude Code and Platform breached, Product projected over |
+| `POOL_EXHAUSTION` | a shared request pool is exhausted, or the run-rate says it will be | Nov 20 exhaustion ($268.28 overage); Dec flagged at risk |
+| `IDLE_SEATS` | a paid seat has had no vendor activity for 30+ days | 12 Copilot seats + a departed user's Cursor seat on `UNALLOCATED` |
+
+**Guidance** (`app/guidance.py`) is a deterministic rule engine, not an LLM: `IDLE_SEAT`, `SPIKE_RECENT`,
+`OPUS_HEAVY`, `POOL_OVERAGE`, `LOW_SEAT_USE`, `LOW_CACHE_REUSE`, `TOP_SPENDER`. Each suggestion carries its
+evidence and an estimated saving per 30 days computed in Decimal from the prices in force. Spike days are
+carved out of the normal-usage profile so savings are never double counted.
+
+**API** (FastAPI, docs at `/docs`). Every response, including 404/422/500, is `{data | error, data_freshness}`;
+if even freshness cannot be computed the API says `FAILED` rather than omit it. Money is an exact decimal string.
+
+| endpoint | what it returns |
+|---|---|
+| `GET /overview?start&end&top` | window total vs previous window, by vendor, by team (incl. `UNALLOCATED`), daily, top engineers, budgets, `breakdowns_reconcile` |
+| `GET /forecast?scope_type&scope_id&granularity` | latest run: p10/p50/p90 per component, actual monthly history, backtest WAPE/coverage and the naive benchmark |
+| `GET /alerts?status&detector&limit` | ranked feed (default: open + acknowledged) with impact totals; `POST /alerts/{id}/acknowledge` |
+| `GET /engineers/{id}` | 30-day spend by model and day, ranked guidance with savings, the engineer's alerts |
+| `GET /health/vendors` | HEALTHY/DEGRADED/STALE/FAILED per vendor, lag, and recent sync runs |
+| `GET /reconciliation?start&end` | six independent breakdowns vs the org total, max difference, `ok` at $0.000001 |
+
+Tests check the API against the generator's ground truth: `/overview`, `/reconciliation` and the sum of all
+61 `/engineers/{id}` totals agree to the micro-dollar.
 
 ## Synthetic data (`data/raw`)
 `copilot/`, `cursor/`, `claude_code/` hold raw vendor-shaped JSONL (UTC, UTC epoch-ms, and

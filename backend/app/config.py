@@ -8,6 +8,7 @@ class Settings(BaseSettings):
 
     # libpq-style URL (used directly by psycopg; converted for SQLAlchemy in app.db).
     database_url: str = "postgresql://tokenledger:tokenledger@localhost:5432/tokenledger"
+    org_slug: str = "acme"  # single-tenant deployment: the org this API serves
 
 
 @lru_cache

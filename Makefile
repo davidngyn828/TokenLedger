@@ -1,6 +1,6 @@
 PY := backend/.venv/bin/python
 
-.PHONY: venv up down migrate generate seed ingest forecast backtest test
+.PHONY: venv up down migrate generate seed ingest forecast backtest alerts test
 
 venv:
 	python3.12 -m venv backend/.venv
@@ -28,7 +28,10 @@ ingest:  ## needs `make generate` + `docker compose up -d mock-vendors`
 forecast:
 	cd backend && .venv/bin/python -m app.forecasting forecast
 
-backtest:
+backalerts:
+	cd backend && .venv/bin/python -m app.detectors
+
+test:
 	cd backend && .venv/bin/python -m app.forecasting backtest --scopes ORG VENDOR TEAM
 
 test:
