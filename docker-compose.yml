@@ -28,5 +28,16 @@ services:
       - ./data:/srv/data
     command: sh -c "python -m app.migrate && uvicorn app.main:app --host 0.0.0.0 --port 8000"
 
+  mock-vendors:
+    build: ./backend
+    environment:
+      MOCK_RAW_DIR: /srv/data/raw
+      MOCK_CHAOS: ${MOCK_CHAOS:-default}   # none | default (429s, transient 500s, duplicate rows)
+    ports:
+      - "9000:9000"
+    volumes:
+      - ./data:/srv/data
+    command: uvicorn --factory app.vendors.mock_server:app_from_env --host 0.0.0.0 --port 9000
+
 volumes:
   pgdata:

@@ -1,6 +1,6 @@
 PY := backend/.venv/bin/python
 
-.PHONY: venv up down migrate generate seed test
+.PHONY: venv up down migrate generate seed ingest test
 
 venv:
 	python3.12 -m venv backend/.venv
@@ -21,6 +21,9 @@ generate:
 
 seed:
 	cd backend && .venv/bin/python -m app.seed
+
+ingest:  ## needs `make generate` + `docker compose up -d mock-vendors`
+	cd backend && .venv/bin/python -m app.ingest --vendor all
 
 test:
 	cd backend && .venv/bin/python -m pytest -q
