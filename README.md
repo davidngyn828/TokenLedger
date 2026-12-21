@@ -1,7 +1,7 @@
 # TokenLedger
 
 FinOps and spend intelligence for multi-vendor AI coding spend (Copilot, Cursor, Claude Code).
-Full architecture write-up lands with Milestone 5; this is the quickstart (Milestones 1-4).
+Architecture write-up below the quickstart.
 
 ## Invariants
 1. Money is `NUMERIC(14,6)` in Postgres and `Decimal` in Python. Never floats. Money columns end in `_usd`.
@@ -24,6 +24,7 @@ make forecast    # 12-month forecast (org, vendors, teams) -> `forecasts`
 make backtest    # walk-forward backtest -> `forecast_backtest_runs`
 make alerts      # run the four detectors -> `alerts` (idempotent)
 docker compose up -d --build api   # API on :8000, docs at /docs
+make web-install && make web       # dashboard on :3000 (or: docker compose up -d --build frontend)
 ```
 
 ## Ingestion (Milestone 2)
@@ -107,6 +108,64 @@ if even freshness cannot be computed the API says `FAILED` rather than omit it. 
 
 Tests check the API against the generator's ground truth: `/overview`, `/reconciliation` and the sum of all
 61 `/engineers/{id}` totals agree to the micro-dollar.
+
+## Dashboard (Milestone 5)
+Next.js 15 (App Router) + Tailwind + Recharts in `frontend/`. One page, five components, each backed by exactly one API call:
+
+| component | source | what it is for |
+|---|---|---|
+| Health Banner (sticky) | `/health/vendors` | HEALTHY / DEGRADED / STALE / FAILED per vendor with lag vs expectation. If the API itself is unreachable the banner says `FAILED`, never silence |
+| 12-Month Forecast Fan Chart | `/forecast` | actual months (partial months drawn lighter) then P10-P90 band and P50 line; Total / Usage / Seats toggle; the walk-forward backtest (WAPE vs seasonal-naive, band coverage) is printed under the chart |
+| Anomaly & Waste Feed | `/alerts` | ranked alerts with evidence and Acknowledge; Active / Resolved / All |
+| Reconciliation Badge | `/reconciliation` | green only if all six breakdowns equal the org total; click for the per-view table to 6 dp |
+| Engineer Cost Guidance | `/engineers/{id}` | per-person rules with savings per 30 days and "show the numbers behind this" |
+
+Frontend decisions worth knowing:
+- **Money is never a JS number for display.** The API sends decimal strings; `lib/money.ts` converts to integer
+  micro-dollars (`BigInt`), rounds half away from zero and formats from that (unit-tested). The only float conversion
+  is chart geometry.
+- **No CORS.** The browser talks only to Next; `next.config.mjs` rewrites `/api/*` to `API_URL` (FastAPI).
+- **Status is never colour alone** (icon + word), and failures are loud: an API error renders an error box with Retry.
+- `make web` (dev, :3000) or `docker compose up -d --build frontend`. `make test` also runs the frontend unit tests.
+
+## Architecture decisions
+**One fact table, many views.** Everything customer-facing is a `GROUP BY` over `daily_spend_facts`
+(grain: org, day, vendor, model, engineer, cost category). Because there is no second store, "does the team view
+equal the vendor view" is a property of SQL, and `/reconciliation` proves it at runtime with six independent
+breakdowns at a $0.000001 tolerance. Totals that disagree are shown as a red badge, not hidden.
+
+**Exact money.** `NUMERIC(14,6)` in Postgres, `Decimal` in Python, strings on the wire, `BigInt` in the browser.
+Fact rows are summed exactly and rounded once. Floats appear only inside the forecasting model, and its outputs are
+quantised to 6 dp on the way into the database.
+
+**`UNALLOCATED` is a real engineer.** Unmapped identities (contractor logins, departed users, CI keys) are attributed to a
+system engineer/team, enforced by an FK plus a trigger. Spend therefore cannot silently fall out of the totals, and the
+dashboard shows it as its own row.
+
+**Ingestion you can re-run.** The fact grain is unique and each synced day is replaced atomically (delete + insert in one
+transaction), so retrying or overlapping windows cannot double count. A day is committed only if it is provably complete:
+if pagination breaks mid-day, the watermark stops at the last fully received UTC day. Vendor clocks (UTC, epoch-ms,
+America/Los_Angeles with DST) are converted to UTC before bucketing. Chaos (429s, transient and permanent 500s, outages,
+duplicate rows) is part of the mock vendors and the tests.
+
+**Honest health.** Lag is measured from the vendor's own watermark (`data_through`), not from when we last ran.
+FAILED > STALE > DEGRADED > HEALTHY. `data_freshness` is attached to every response, including errors.
+
+**Forecasting that admits its error.** Seat cost is deterministic; usage is a robust (Huber) weekday-adjusted trend plus
+replayed spike "episodes" at a shrunk rate, with a block-bootstrap giving empirical P10/P50/P90. A walk-forward backtest
+is stored and displayed next to the forecast. Current result: WAPE 14.2% / 12.1% at 28/56 days versus 13.9% / 12.0% for
+seasonal-naive, i.e. **it does not beat the naive baseline on this dataset**, and the 28-day 80% band covers 73%. The UI
+says so rather than hiding it; the value of the model is the band and the seat/usage decomposition, not point accuracy.
+
+**Detectors are pure reads; alerts are state.** Each detector returns candidates; a store upserts them by a stable
+`dedupe_key` with an open / acknowledged / resolved machine, so a human decision survives re-runs.
+
+**Guidance is rules, not an LLM.** Every suggestion is reproducible, cites its evidence, and its savings are computed
+in `Decimal` from the prices in force. Spike days are carved out of the baseline so one incident is not counted twice.
+
+**What I would do next / known limits.** The data is synthetic; real vendor schemas will need adapter work. Pricing is
+versioned but the dashboard has no UI to edit it. Forecast intervals are optimistic at short horizons (see above). There
+is no auth or multi-tenant UI (the schema is org-scoped; the API serves one configured org).
 
 ## Synthetic data (`data/raw`)
 `copilot/`, `cursor/`, `claude_code/` hold raw vendor-shaped JSONL (UTC, UTC epoch-ms, and

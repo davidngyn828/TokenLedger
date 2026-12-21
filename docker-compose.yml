@@ -39,5 +39,15 @@ services:
       - ./data:/srv/data
     command: uvicorn --factory app.vendors.mock_server:app_from_env --host 0.0.0.0 --port 9000
 
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        API_URL: http://api:8000
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
 volumes:
   pgdata:

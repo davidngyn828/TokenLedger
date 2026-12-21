@@ -31,7 +31,7 @@ def _window(start: date, end: date) -> m.Window:
 
 # ------------------------------------------------------------------ /overview
 @router.get("/overview", response_model=Envelope[m.Overview])
-def overview(start: date | None = None, end: date | None = None, top: int = Query(10, ge=1, le=50),
+def overview(start: date | None = None, end: date | None = None, top: int = Query(10, ge=1, le=200),
              ctx: Ctx = Depends(get_ctx)):
     start, end = ctx.window(start, end)
     days = (end - start).days + 1
